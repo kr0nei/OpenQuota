@@ -937,7 +937,7 @@
       </div>
     </div>
 
-    {#if screen === 'dashboard' || screen === 'settings'}
+    {#if screen === 'dashboard' || screen === 'settings' || screen === 'openrouter-history'}
       <footer class="footer">
         <button
           class="identity"
@@ -950,7 +950,7 @@
             >{anyRefreshing ? 'Updating…' : nextUpdateLabel(lastFullRefresh, now)}</small
           >
         </button>
-        {#if screen === 'dashboard'}
+        {#if screen === 'dashboard' || screen === 'openrouter-history'}
           <div class="footer-actions">
             {#if settingsState.trayAvailable}
               <button
@@ -965,78 +965,81 @@
                 <Icon name={floatingWindow ? 'pin-filled' : 'pin'} size={14} strokeWidth={1.9} />
               </button>
             {/if}
-            <details class="options-menu" bind:this={optionsMenuElement}>
-              <summary aria-label="Open options" onkeydown={handleOptionsKey}
-                ><span>Options</span><Icon
-                  name="chevron-down"
-                  size={11}
-                  strokeWidth={2.2}
-                /></summary
-              >
-              <div
-                class="options-menu__panel"
-                role="menu"
-                aria-label="Options menu"
-                tabindex="-1"
-                onkeydown={handleOptionsKey}
-                onclick={(event) => {
-                  if (event.target instanceof Element && event.target.closest('button')) {
-                    closeOptionsMenu();
-                  }
-                }}
-              >
-                <button
-                  class="menu-item"
-                  type="button"
-                  aria-label="Customize"
-                  onclick={() => navigate('customize')}
-                  ><Icon name="sliders" /><span>Customize</span><kbd>↩</kbd></button
+            {#if screen === 'dashboard'}
+              <details class="options-menu" bind:this={optionsMenuElement}>
+                <summary aria-label="Open options" onkeydown={handleOptionsKey}
+                  ><span>Options</span><Icon
+                    name="chevron-down"
+                    size={11}
+                    strokeWidth={2.2}
+                  /></summary
                 >
-                <button
-                  class="menu-item"
-                  type="button"
-                  aria-label="Settings"
-                  onclick={() => navigate('settings')}
-                  ><Icon name="gear" /><span>Settings</span><kbd>{shortcuts.settings}</kbd></button
+                <div
+                  class="options-menu__panel"
+                  role="menu"
+                  aria-label="Options menu"
+                  tabindex="-1"
+                  onkeydown={handleOptionsKey}
+                  onclick={(event) => {
+                    if (event.target instanceof Element && event.target.closest('button')) {
+                      closeOptionsMenu();
+                    }
+                  }}
                 >
-                <hr />
-                <details
-                  bind:this={shareMenuElement}
-                  class="share-menu"
-                  ontoggle={(event) => (shareMenuOpen = event.currentTarget.open)}
-                >
-                  <summary
-                    ><span class="share-menu__direction"
-                      ><Icon name="chevron-left" size={12} /></span
-                    ><span>Share Screenshot</span></summary
+                  <button
+                    class="menu-item"
+                    type="button"
+                    aria-label="Customize"
+                    onclick={() => navigate('customize')}
+                    ><Icon name="sliders" /><span>Customize</span><kbd>↩</kbd></button
                   >
-                  <div>
-                    {#if shareMenuOpen}
-                      {#each settingsState.settings.providers.filter((provider) => provider.enabled && catalog.provider(provider.id)) as provider (provider.id)}
-                        <button type="button" onclick={() => shareProvider(provider.id)}
-                          >{providerDisplayName(provider.id)}</button
-                        >
-                      {/each}
-                    {/if}
-                  </div>
-                </details>
-                <button class="menu-item" type="button" onclick={() => void checkForUpdates(true)}
-                  ><Icon name="refresh" /><span>Check for Updates…</span></button
-                >
-                <hr />
-                <button class="menu-item" type="button" onclick={openAbout}
-                  ><Icon name="about" /><span>About OpenQuota</span></button
-                >
-                <button
-                  class="menu-item menu-item--danger"
-                  type="button"
-                  aria-label="Quit OpenQuota"
-                  onclick={quitApp}
-                  ><Icon name="power" /><span>Quit OpenQuota</span><kbd>{shortcuts.quit}</kbd
-                  ></button
-                >
-              </div>
-            </details>
+                  <button
+                    class="menu-item"
+                    type="button"
+                    aria-label="Settings"
+                    onclick={() => navigate('settings')}
+                    ><Icon name="gear" /><span>Settings</span><kbd>{shortcuts.settings}</kbd
+                    ></button
+                  >
+                  <hr />
+                  <details
+                    bind:this={shareMenuElement}
+                    class="share-menu"
+                    ontoggle={(event) => (shareMenuOpen = event.currentTarget.open)}
+                  >
+                    <summary
+                      ><span class="share-menu__direction"
+                        ><Icon name="chevron-left" size={12} /></span
+                      ><span>Share Screenshot</span></summary
+                    >
+                    <div>
+                      {#if shareMenuOpen}
+                        {#each settingsState.settings.providers.filter((provider) => provider.enabled && catalog.provider(provider.id)) as provider (provider.id)}
+                          <button type="button" onclick={() => shareProvider(provider.id)}
+                            >{providerDisplayName(provider.id)}</button
+                          >
+                        {/each}
+                      {/if}
+                    </div>
+                  </details>
+                  <button class="menu-item" type="button" onclick={() => void checkForUpdates(true)}
+                    ><Icon name="refresh" /><span>Check for Updates…</span></button
+                  >
+                  <hr />
+                  <button class="menu-item" type="button" onclick={openAbout}
+                    ><Icon name="about" /><span>About OpenQuota</span></button
+                  >
+                  <button
+                    class="menu-item menu-item--danger"
+                    type="button"
+                    aria-label="Quit OpenQuota"
+                    onclick={quitApp}
+                    ><Icon name="power" /><span>Quit OpenQuota</span><kbd>{shortcuts.quit}</kbd
+                    ></button
+                  >
+                </div>
+              </details>
+            {/if}
           </div>
         {/if}
       </footer>

@@ -7,7 +7,8 @@ use crate::{
     models::{
         MetricValue, MetricValueKind, OpenRouterActivityRow, OpenRouterGeneration,
         OpenRouterGenerationContent, OpenRouterModelOption, OpenRouterModelPricing,
-        OpenRouterPricingOverride, QuotaFormat, QuotaWindow, UsageHistory, ValueMetric,
+        OpenRouterPricingOverride, QuotaFormat, QuotaWindow, UsageHistory, UsagePeriod,
+        ValueMetric,
     },
     providers::daily_usage::DailyUsageAccumulator,
 };
@@ -492,6 +493,22 @@ fn map_pricing_override(entry: &Value) -> Option<OpenRouterPricingOverride> {
         input_cache_write_per_million: per_million("input_cache_write"),
         internal_reasoning_per_million: per_million("internal_reasoning"),
     })
+}
+
+pub(super) fn with_today_cost(mut usage: UsageHistory, cost: Option<f64>) -> UsageHistory {
+    if usage.today.is_none() {
+        if let Some(cost) = cost.filter(|value| value.is_finite() && *value >= 0.0) {
+            usage.today = Some(UsagePeriod {
+                tokens: 0,
+                estimated_cost_usd: Some(cost),
+                cost_estimated: false,
+                estimate_complete: true,
+                model_breakdown: None,
+                unknown_models: Vec::new(),
+            });
+        }
+    }
+    usage
 }
 
 pub(super) fn activity_usage_history(

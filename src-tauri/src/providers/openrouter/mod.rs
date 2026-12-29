@@ -21,7 +21,9 @@ pub use self::history::{OpenRouterHistoryError, OpenRouterHistoryService};
 
 use self::{
     client::{EndpointResponse, OpenRouterClient},
-    mapper::{activity_usage_history, data_object, map_activity, map_credits, map_key},
+    mapper::{
+        activity_usage_history, data_object, map_activity, map_credits, map_key, with_today_cost,
+    },
 };
 
 use super::{ProviderError, UsageProvider};
@@ -210,6 +212,7 @@ impl OpenRouterProvider {
         let mut quotas = Vec::new();
         let mut values = Vec::new();
         let mut plan = None;
+        let mut today_cost = None;
 
         if let EndpointOutcome::Success(data) = &credits {
             let mapped = map_credits(data);
@@ -219,6 +222,12 @@ impl OpenRouterProvider {
         if let EndpointOutcome::Success(data) = &key {
             let mapped = map_key(data);
             plan = mapped.plan;
+            today_cost = mapped
+                .values
+                .iter()
+                .find(|metric| metric.id == "today")
+                .and_then(|metric| metric.values.first())
+                .map(|value| value.number);
             quotas.extend(mapped.quota);
             values.extend(mapped.values);
         }
@@ -230,7 +239,7 @@ impl OpenRouterProvider {
                 value_metrics: values,
                 status_metrics: Vec::new(),
                 notices: Vec::new(),
-                usage: activity_usage,
+                usage: with_today_cost(activity_usage, today_cost),
                 warnings: Vec::new(),
                 refreshed_at: Utc::now(),
             });
@@ -306,6 +315,16 @@ impl UsageProvider for OpenRouterProvider {
     }
 
     fn save_secondary_api_key(&self, value: &str) -> Result<(), ProviderError> {
+        let value = value.trim();
+        if value.is_empty()
+            || value.chars().any(char::is_whitespace)
+            || !value.starts_with("sk-or-")
+        {
+            return Err(ProviderError::new(
+                ProviderErrorKind::Authentication,
+                "That does not look like an OpenRouter Management key. Paste the full key from openrouter.ai/settings/management-keys.",
+            ));
+        }
         self.management_auth
             .save(value)
             .map_err(|_| ProviderError::from(OpenRouterError::CredentialStorage))
@@ -502,6 +521,38 @@ mod tests {
             .value_metrics
             .iter()
             .any(|metric| metric.id == "balance"));
+        assert_eq!(
+            snapshot
+                .usage
+                .today
+                .as_ref()
+                .and_then(|period| period.estimated_cost_usd),
+            Some(0.5)
+        );
+    }
+
+    #[test]
+    fn management_key_validation_rejects_pasted_non_keys_and_accepts_openrouter_keys() {
+        let provider = provider(
+            Some("secret"),
+            200,
+            include_str!("fixtures/credits.json"),
+            200,
+            include_str!("fixtures/key.json"),
+        );
+        let error = provider
+            .save_secondary_api_key("5 krump@DESKTOP-JT18O3M:~$")
+            .unwrap_err();
+        assert_eq!(error.kind(), ProviderErrorKind::Authentication);
+        assert!(error.to_string().contains("does not look like"));
+
+        provider
+            .save_secondary_api_key("sk-or-v1-management")
+            .unwrap();
+        assert_eq!(
+            provider.secondary_api_key_status().unwrap().unwrap(),
+            ApiKeyStatus::Saved
+        );
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub enum OpenRouterHistoryError {
     MissingKey,
     #[error("Add an OpenRouter Management key in Customize to load OpenRouter history. Create one at openrouter.ai/settings/management-keys.")]
     ManagementKeyRequired,
-    #[error("The OpenRouter Management key is invalid or lacks permission to read this data.")]
+    #[error("The OpenRouter Management key is invalid or lacks permission. Re-enter it in Customize or check its Activity/Analytics permissions.")]
     ManagementKeyInvalid,
     #[error("The OpenRouter API key is invalid. Check it at openrouter.ai/keys.")]
     InvalidKey,

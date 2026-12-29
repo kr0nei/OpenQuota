@@ -157,6 +157,50 @@ describe('ProviderApiKeySection', () => {
     expect(screen.queryByDisplayValue('sk-or-management')).not.toBeInTheDocument();
   });
 
+  it('allows replacing a saved management key and surfaces validation errors', async () => {
+    let attempts = 0;
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === 'get_provider_secondary_api_key_state') {
+        return Promise.resolve({ providerId: 'openrouter', status: 'saved' });
+      }
+      if (command === 'save_provider_secondary_api_key') {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(
+            'That does not look like an OpenRouter Management key. Paste the full key from openrouter.ai/settings/management-keys.',
+          );
+        }
+        return Promise.resolve({ providerId: 'openrouter', status: 'saved' });
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`));
+    });
+    render(ProviderApiKeySection, {
+      providerId: 'openrouter',
+      providerName: 'OpenRouter',
+      secondary: true,
+      label: 'Management Key',
+    });
+    await screen.findByRole('region', { name: 'OpenRouter Management Key' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const input = screen.getByLabelText('OpenRouter management key');
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('placeholder', 'Paste new management key');
+    await fireEvent.input(input, { target: { value: 'not a key' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('does not look like');
+    expect(screen.getByRole('button', { name: 'Remove saved Management Key' })).toBeInTheDocument();
+
+    await fireEvent.input(input, { target: { value: 'sk-or-v1-management' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenLastCalledWith('save_provider_secondary_api_key', {
+        providerId: 'openrouter',
+        apiKey: 'sk-or-v1-management',
+      }),
+    );
+    expect(screen.queryByLabelText('OpenRouter management key')).not.toBeInTheDocument();
+  });
+
   it('identifies config-file keys and lets the user override them securely', async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === 'get_provider_api_key_state') {

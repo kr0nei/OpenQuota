@@ -678,11 +678,21 @@
   :global {
     .or-history {
       display: grid;
+      min-width: 0;
+      max-width: 100%;
+      grid-template-columns: minmax(0, 1fr);
       gap: 10px;
+    }
+
+    .or-history > * {
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
     }
 
     .or-summary,
     .or-compare {
+      min-width: 0;
       padding: 11px 12px;
       border-radius: 12px;
       background: var(--card);

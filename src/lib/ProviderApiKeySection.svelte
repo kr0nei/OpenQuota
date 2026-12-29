@@ -43,7 +43,8 @@
   let removeTrigger = $state<HTMLButtonElement>();
   let removeCancelButton = $state<HTMLButtonElement>();
   const status = $derived<ApiKeyStatus>(credentialState?.status ?? 'notSet');
-  const editable = $derived(status === 'notSet' || overrideExternal);
+  const savedSecondary = $derived(secondary && (status === 'saved' || status === 'overrideActive'));
+  const editable = $derived(status === 'notSet' || overrideExternal || savedSecondary);
   const canClear = $derived(status === 'saved' || status === 'overrideActive');
   const sourceLabel = $derived(
     status === 'fromEnvironment'
@@ -99,6 +100,7 @@
       credentialState = { providerId: outcome.providerId, status: outcome.status };
       availabilityError = null;
       resetEditor();
+      if (secondary) open = false;
       notice = outcome.warning ?? null;
       await tick();
       editorToggle?.focus();
@@ -121,6 +123,7 @@
       credentialState = { providerId: outcome.providerId, status: outcome.status };
       availabilityError = null;
       resetEditor();
+      if (secondary) open = false;
       notice = outcome.warning ?? null;
       await tick();
       editorToggle?.focus();
@@ -176,7 +179,9 @@
     <div class="api-key-card">
       <div class="api-key-summary">
         <ProviderIcon {providerId} size={18} />
-        <span class="api-key-provider">{providerName}</span>
+        <span class="api-key-provider"
+          >{secondary ? `${providerName} ${keyLabel}` : providerName}</span
+        >
         <i class:missing={status === 'notSet'} aria-hidden="true"></i>
         <button bind:this={editorToggle} type="button" onclick={toggleOpen}
           >{open ? 'Done' : status === 'notSet' ? 'Add' : 'Edit'}</button
@@ -190,12 +195,31 @@
           {#key `${status}:${editable}`}
             {#if editable}
               <div class="api-key-input">
+                {#if secondary && canClear}
+                  <button
+                    bind:this={removeTrigger}
+                    class="field-icon clear-icon"
+                    type="button"
+                    disabled={saving || confirmingRemoval}
+                    aria-controls={`remove-api-key-${removeId}`}
+                    aria-expanded={confirmingRemoval}
+                    aria-label={`Remove saved ${keyLabel}`}
+                    title={`Remove saved ${keyLabel}`}
+                    onclick={() => void requestRemoval()}
+                  >
+                    <Icon name="clear-filled" size={16} strokeWidth={1.8} />
+                  </button>
+                {/if}
                 <input
                   type={revealInput ? 'text' : 'password'}
                   bind:value={apiKey}
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder={secondary ? `Paste ${keyLabelLower}` : 'Paste API key'}
+                  placeholder={secondary
+                    ? savedSecondary
+                      ? `Paste new ${keyLabelLower}`
+                      : `Paste ${keyLabelLower}`
+                    : 'Paste API key'}
                   aria-label={`${providerName} ${keyLabelLower}`}
                   disabled={saving}
                 />
@@ -208,6 +232,11 @@
                   <Icon name={revealInput ? 'eye-off' : 'eye'} size={15} />
                 </button>
               </div>
+              {#if secondary && canClear}
+                {#if !confirmingRemoval}
+                  <span class="api-key-hint">Saved securely — paste a new key to replace it.</span>
+                {/if}
+              {/if}
               <div class="api-key-actions">
                 <button
                   class="primary"
@@ -219,6 +248,36 @@
                   <button type="button" disabled={saving} onclick={resetEditor}>Cancel</button>
                 {/if}
               </div>
+              {#if secondary && confirmingRemoval}
+                <div
+                  id={`remove-api-key-${removeId}`}
+                  class="api-key-remove-confirm"
+                  role="group"
+                  aria-labelledby={`remove-api-key-title-${removeId}`}
+                  aria-describedby={`remove-api-key-message-${removeId}`}
+                >
+                  <strong id={`remove-api-key-title-${removeId}`}>{removalTitle}</strong>
+                  <span id={`remove-api-key-message-${removeId}`}
+                    >The saved key will be removed from secure storage. This can't be undone.</span
+                  >
+                  <div class="api-key-remove-actions">
+                    <button
+                      bind:this={removeCancelButton}
+                      type="button"
+                      disabled={saving}
+                      onkeydown={handleRemovalKeydown}
+                      onclick={() => void cancelRemoval()}>Cancel</button
+                    >
+                    <button
+                      class="destructive"
+                      type="button"
+                      disabled={saving}
+                      onkeydown={handleRemovalKeydown}
+                      onclick={() => void remove()}>{saving ? 'Removing…' : 'Remove key'}</button
+                    >
+                  </div>
+                </div>
+              {/if}
             {:else}
               <div class="api-key-input api-key-readonly">
                 {#if canClear}
@@ -440,6 +499,12 @@
     gap: 7px;
     color: var(--secondary);
     font-size: 10px;
+  }
+
+  .api-key-hint {
+    color: var(--secondary);
+    font-size: 9px;
+    line-height: 13px;
   }
 
   .api-key-remove-confirm {
