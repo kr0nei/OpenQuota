@@ -10,7 +10,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
 use crate::{
-    models::{AppSettings, DailyUsage, ProviderSnapshot},
+    models::{
+        AppSettings, DailyUsage, OpenRouterActivityRow, OpenRouterGeneration,
+        OpenRouterModelOption, ProviderSnapshot,
+    },
     providers::CacheIdentity,
 };
 
@@ -22,6 +25,8 @@ pub enum StorageError {
     Database(#[from] rusqlite::Error),
     #[error("Cached OpenQuota data is invalid")]
     InvalidCache(#[from] serde_json::Error),
+    #[error("Cached OpenQuota data has an invalid timestamp")]
+    InvalidTimestamp,
     #[error("OpenQuota database lock is unavailable")]
     Poisoned,
 }
@@ -98,6 +103,47 @@ impl Storage {
                identity_key TEXT PRIMARY KEY,
                retry_at_ms INTEGER NOT NULL,
                consecutive_limits INTEGER NOT NULL DEFAULT 1
+             );
+             CREATE TABLE IF NOT EXISTS openrouter_activity (
+               date TEXT NOT NULL,
+               model TEXT NOT NULL,
+               model_permaslug TEXT NOT NULL,
+               endpoint_id TEXT NOT NULL,
+               provider_name TEXT NOT NULL,
+               requests INTEGER NOT NULL,
+               prompt_tokens INTEGER NOT NULL,
+               completion_tokens INTEGER NOT NULL,
+               reasoning_tokens INTEGER NOT NULL,
+               cached_tokens INTEGER NOT NULL,
+               cost_usd REAL NOT NULL,
+               byok_cost_usd REAL NOT NULL,
+               PRIMARY KEY(date, model, endpoint_id, provider_name)
+             );
+             CREATE TABLE IF NOT EXISTS openrouter_generations (
+               id TEXT PRIMARY KEY,
+               created_at TEXT NOT NULL,
+               model TEXT NOT NULL,
+               provider_name TEXT,
+               prompt_tokens INTEGER NOT NULL,
+               completion_tokens INTEGER NOT NULL,
+               reasoning_tokens INTEGER NOT NULL,
+               cached_tokens INTEGER NOT NULL,
+               cost_usd REAL NOT NULL,
+               byok INTEGER NOT NULL,
+               upstream_inference_cost_usd REAL,
+               web_search_count INTEGER NOT NULL DEFAULT 0,
+               synced_at TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS openrouter_models (
+               id TEXT PRIMARY KEY,
+               name TEXT NOT NULL,
+               context_length INTEGER,
+               pricing_json TEXT NOT NULL,
+               updated_at TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS openrouter_meta (
+               key TEXT PRIMARY KEY,
+               value TEXT NOT NULL
              );",
         )?;
         if !Self::has_column(&connection, "log_file_cache", "modified_nanos")? {
@@ -211,6 +257,280 @@ impl Storage {
             Self::insert_day(&transaction, &snapshot.provider_id, day)?;
         }
         transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn upsert_openrouter_activity(
+        &self,
+        rows: &[OpenRouterActivityRow],
+    ) -> Result<(), StorageError> {
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        for row in rows {
+            transaction.execute(
+                "INSERT INTO openrouter_activity(
+                   date, model, model_permaslug, endpoint_id, provider_name, requests,
+                   prompt_tokens, completion_tokens, reasoning_tokens, cached_tokens,
+                   cost_usd, byok_cost_usd
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(date, model, endpoint_id, provider_name) DO UPDATE SET
+                   model_permaslug = excluded.model_permaslug,
+                   requests = excluded.requests,
+                   prompt_tokens = excluded.prompt_tokens,
+                   completion_tokens = excluded.completion_tokens,
+                   reasoning_tokens = excluded.reasoning_tokens,
+                   cached_tokens = excluded.cached_tokens,
+                   cost_usd = excluded.cost_usd,
+                   byok_cost_usd = excluded.byok_cost_usd",
+                params![
+                    row.date,
+                    row.model,
+                    row.model_permaslug,
+                    row.endpoint_id,
+                    row.provider_name,
+                    row.requests as i64,
+                    row.prompt_tokens as i64,
+                    row.completion_tokens as i64,
+                    row.reasoning_tokens as i64,
+                    row.cached_tokens as i64,
+                    row.cost_usd,
+                    row.byok_cost_usd,
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn load_openrouter_activity(&self) -> Result<Vec<OpenRouterActivityRow>, StorageError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT date, model, model_permaslug, endpoint_id, provider_name, requests,
+                    prompt_tokens, completion_tokens, reasoning_tokens, cached_tokens,
+                    cost_usd, byok_cost_usd
+             FROM openrouter_activity
+             ORDER BY date DESC, model ASC, provider_name ASC, endpoint_id ASC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(OpenRouterActivityRow {
+                    date: row.get(0)?,
+                    model: row.get(1)?,
+                    model_permaslug: row.get(2)?,
+                    endpoint_id: row.get(3)?,
+                    provider_name: row.get(4)?,
+                    requests: non_negative_u64(row.get(5)?),
+                    prompt_tokens: non_negative_u64(row.get(6)?),
+                    completion_tokens: non_negative_u64(row.get(7)?),
+                    reasoning_tokens: non_negative_u64(row.get(8)?),
+                    cached_tokens: non_negative_u64(row.get(9)?),
+                    cost_usd: row.get(10)?,
+                    byok_cost_usd: row.get(11)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn upsert_openrouter_generations(
+        &self,
+        generations: &[OpenRouterGeneration],
+    ) -> Result<(), StorageError> {
+        let synced_at = Utc::now().to_rfc3339();
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        for generation in generations {
+            transaction.execute(
+                "INSERT INTO openrouter_generations(
+                   id, created_at, model, provider_name, prompt_tokens, completion_tokens,
+                   reasoning_tokens, cached_tokens, cost_usd, byok,
+                   upstream_inference_cost_usd, web_search_count, synced_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 ON CONFLICT(id) DO UPDATE SET
+                   created_at = excluded.created_at,
+                   model = excluded.model,
+                   provider_name = excluded.provider_name,
+                   prompt_tokens = excluded.prompt_tokens,
+                   completion_tokens = excluded.completion_tokens,
+                   reasoning_tokens = excluded.reasoning_tokens,
+                   cached_tokens = excluded.cached_tokens,
+                   cost_usd = excluded.cost_usd,
+                   byok = excluded.byok,
+                   upstream_inference_cost_usd = excluded.upstream_inference_cost_usd,
+                   web_search_count = excluded.web_search_count,
+                   synced_at = excluded.synced_at",
+                params![
+                    generation.id,
+                    generation.created_at.to_rfc3339(),
+                    generation.model,
+                    generation.provider_name,
+                    generation.prompt_tokens as i64,
+                    generation.completion_tokens as i64,
+                    generation.reasoning_tokens as i64,
+                    generation.cached_tokens as i64,
+                    generation.cost_usd,
+                    if generation.byok { 1_i64 } else { 0_i64 },
+                    generation.upstream_inference_cost_usd,
+                    generation.web_search_count as i64,
+                    synced_at,
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn load_openrouter_generations(&self) -> Result<Vec<OpenRouterGeneration>, StorageError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT id, created_at, model, provider_name, prompt_tokens, completion_tokens,
+                    reasoning_tokens, cached_tokens, cost_usd, byok,
+                    upstream_inference_cost_usd, web_search_count
+             FROM openrouter_generations
+             ORDER BY created_at DESC, id ASC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                let created_at: String = row.get(1)?;
+                let created_at = DateTime::parse_from_rfc3339(&created_at)
+                    .map(|value| value.with_timezone(&Utc))
+                    .map_err(|_| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            rusqlite::types::Type::Text,
+                            Box::new(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "invalid generation timestamp",
+                            )),
+                        )
+                    })?;
+                Ok(OpenRouterGeneration {
+                    id: row.get(0)?,
+                    created_at,
+                    model: row.get(2)?,
+                    provider_name: row.get(3)?,
+                    prompt_tokens: non_negative_u64(row.get(4)?),
+                    completion_tokens: non_negative_u64(row.get(5)?),
+                    reasoning_tokens: non_negative_u64(row.get(6)?),
+                    cached_tokens: non_negative_u64(row.get(7)?),
+                    cost_usd: row.get(8)?,
+                    byok: row.get::<_, i64>(9)? != 0,
+                    upstream_inference_cost_usd: row.get(10)?,
+                    web_search_count: non_negative_u64(row.get(11)?),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn openrouter_generation_ids(&self) -> Result<HashSet<String>, StorageError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare("SELECT id FROM openrouter_generations")?;
+        let ids = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(ids)
+    }
+
+    pub fn save_openrouter_models(
+        &self,
+        models: &[OpenRouterModelOption],
+        updated_at: DateTime<Utc>,
+    ) -> Result<(), StorageError> {
+        let updated_at = updated_at.to_rfc3339();
+        let mut connection = self.connection()?;
+        let transaction = connection.transaction()?;
+        transaction.execute("DELETE FROM openrouter_models", [])?;
+        for model in models {
+            let pricing = serde_json::to_string(&model.pricing)?;
+            transaction.execute(
+                "INSERT INTO openrouter_models(id, name, context_length, pricing_json, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    model.id,
+                    model.name,
+                    model.context_length.map(|value| value as i64),
+                    pricing,
+                    updated_at,
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn load_openrouter_models(&self) -> Result<Vec<OpenRouterModelOption>, StorageError> {
+        let connection = self.connection()?;
+        let mut statement = connection.prepare(
+            "SELECT id, name, context_length, pricing_json
+             FROM openrouter_models ORDER BY name ASC, id ASC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                let context_length: Option<i64> = row.get(2)?;
+                let pricing_json: String = row.get(3)?;
+                let pricing = serde_json::from_str(&pricing_json).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+                Ok(OpenRouterModelOption {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    context_length: context_length.and_then(|value| u64::try_from(value).ok()),
+                    pricing,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn openrouter_models_updated_at(&self) -> Result<Option<DateTime<Utc>>, StorageError> {
+        let connection = self.connection()?;
+        let updated_at: Option<String> = connection
+            .query_row("SELECT MAX(updated_at) FROM openrouter_models", [], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .flatten();
+        updated_at
+            .map(|value| {
+                DateTime::parse_from_rfc3339(&value)
+                    .map(|value| value.with_timezone(&Utc))
+                    .map_err(|_| StorageError::InvalidTimestamp)
+            })
+            .transpose()
+    }
+
+    pub fn openrouter_history_synced_at(&self) -> Result<Option<DateTime<Utc>>, StorageError> {
+        let connection = self.connection()?;
+        let value: Option<String> = connection
+            .query_row(
+                "SELECT value FROM openrouter_meta WHERE key = 'history_synced_at'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(|value| {
+                DateTime::parse_from_rfc3339(&value)
+                    .map(|value| value.with_timezone(&Utc))
+                    .map_err(|_| StorageError::InvalidTimestamp)
+            })
+            .transpose()
+    }
+
+    pub fn save_openrouter_history_synced_at(
+        &self,
+        synced_at: DateTime<Utc>,
+    ) -> Result<(), StorageError> {
+        self.connection()?.execute(
+            "INSERT INTO openrouter_meta(key, value) VALUES ('history_synced_at', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [synced_at.to_rfc3339()],
+        )?;
         Ok(())
     }
 
@@ -556,6 +876,10 @@ impl Storage {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(columns.iter().any(|name| name == column))
     }
+}
+
+fn non_negative_u64(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or_default()
 }
 
 #[cfg(test)]

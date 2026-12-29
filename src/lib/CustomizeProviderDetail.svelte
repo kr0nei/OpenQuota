@@ -219,6 +219,16 @@
       providerId={provider.id}
       providerName={providerDisplayName(provider.id)}
     />
+    {#if catalog.secondaryApiKey(provider.id)}
+      {@const secondaryKey = catalog.secondaryApiKey(provider.id)}
+      <ProviderApiKeySection
+        providerId={provider.id}
+        providerName={providerDisplayName(provider.id)}
+        secondary
+        label={secondaryKey?.label}
+        description={secondaryKey?.description}
+      />
+    {/if}
     {#if message}
       <div class:denied={messageKind === 'denied'} class="customization-pill" role="status">
         <Icon

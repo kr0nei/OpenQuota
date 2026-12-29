@@ -70,18 +70,34 @@ enum ApiKeyMutation<'a> {
     Delete,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ApiKeyKind {
+    Primary,
+    Secondary,
+}
+
 struct AppliedApiKeyMutation {
     state: ProviderApiKeyState,
     status_uncertain: bool,
 }
 
+fn key_status(
+    runtime: &dyn UsageProvider,
+    kind: ApiKeyKind,
+) -> Option<Result<ApiKeyStatus, crate::providers::ProviderError>> {
+    match kind {
+        ApiKeyKind::Primary => runtime.api_key_status(),
+        ApiKeyKind::Secondary => runtime.secondary_api_key_status(),
+    }
+}
+
 fn mutate_api_key(
     runtime: &dyn UsageProvider,
     provider_id: String,
+    kind: ApiKeyKind,
     mutation: ApiKeyMutation<'_>,
 ) -> Result<AppliedApiKeyMutation, String> {
-    let initial_status = runtime
-        .api_key_status()
+    let initial_status = key_status(runtime, kind)
         .ok_or_else(|| "That provider does not accept an API key.".to_owned())?
         .ok();
     let fallback_status = match &mutation {
@@ -102,13 +118,17 @@ fn mutate_api_key(
         ApiKeyMutation::Delete => ApiKeyStatus::NotSet,
     };
 
-    match mutation {
-        ApiKeyMutation::Save(value) => runtime.save_api_key(value),
-        ApiKeyMutation::Delete => runtime.delete_api_key(),
+    match (kind, mutation) {
+        (ApiKeyKind::Primary, ApiKeyMutation::Save(value)) => runtime.save_api_key(value),
+        (ApiKeyKind::Primary, ApiKeyMutation::Delete) => runtime.delete_api_key(),
+        (ApiKeyKind::Secondary, ApiKeyMutation::Save(value)) => {
+            runtime.save_secondary_api_key(value)
+        }
+        (ApiKeyKind::Secondary, ApiKeyMutation::Delete) => runtime.delete_secondary_api_key(),
     }
     .map_err(|error| error.to_string())?;
 
-    let (status, status_uncertain) = match runtime.api_key_status() {
+    let (status, status_uncertain) = match key_status(runtime, kind) {
         Some(Ok(status)) => (status, false),
         Some(Err(_)) | None => (fallback_status, true),
     };
@@ -170,6 +190,7 @@ pub async fn save_provider_api_key(
         mutate_api_key(
             runtime.as_ref(),
             provider_for_save,
+            ApiKeyKind::Primary,
             ApiKeyMutation::Save(api_key.as_str()),
         )
     })
@@ -233,6 +254,7 @@ pub async fn delete_provider_api_key(
         mutate_api_key(
             runtime.as_ref(),
             provider_for_delete,
+            ApiKeyKind::Primary,
             ApiKeyMutation::Delete,
         )
     })
@@ -285,6 +307,148 @@ pub async fn delete_provider_api_key(
     })
 }
 
+#[tauri::command]
+pub async fn get_provider_secondary_api_key_state(
+    registry: State<'_, Arc<ProviderRegistry>>,
+    provider_id: String,
+) -> Result<Option<ProviderApiKeyState>, String> {
+    let runtime = registry
+        .runtime(&provider_id)
+        .ok_or_else(|| "Unknown provider.".to_owned())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(status) = runtime.secondary_api_key_status() else {
+            return Ok(None);
+        };
+        let status = status.map_err(|error| error.to_string())?;
+        Ok(Some(ProviderApiKeyState {
+            provider_id,
+            status,
+        }))
+    })
+    .await
+    .map_err(|_| "The API key status could not be read.".to_owned())?
+}
+
+#[tauri::command]
+pub async fn save_provider_secondary_api_key(
+    app: AppHandle,
+    registry: State<'_, Arc<ProviderRegistry>>,
+    service: State<'_, Arc<ProviderService>>,
+    settings: State<'_, Arc<SettingsService>>,
+    notifications: State<'_, Arc<NotificationEvaluator>>,
+    provider_id: String,
+    api_key: String,
+) -> Result<ApiKeyMutationOutcome, String> {
+    let api_key = Zeroizing::new(api_key);
+    let runtime = registry
+        .runtime(&provider_id)
+        .ok_or_else(|| "Unknown provider.".to_owned())?;
+    let credential_guard = settings.lock_credential_mutation().await;
+    settings.record_provider_credential_mutation();
+    let provider_for_save = provider_id.clone();
+    let applied = tauri::async_runtime::spawn_blocking(move || {
+        mutate_api_key(
+            runtime.as_ref(),
+            provider_for_save,
+            ApiKeyKind::Secondary,
+            ApiKeyMutation::Save(api_key.as_str()),
+        )
+    })
+    .await
+    .map_err(|_| "The API key could not be saved.".to_owned())??;
+
+    let command_guard = settings.lock_command_mutation().await;
+    let settings_reconciled = match reconcile_provider_credential_state(
+        &app,
+        &service,
+        &settings,
+        &provider_id,
+        true,
+        true,
+    ) {
+        Ok(()) => true,
+        Err(error) => {
+            crate::app_warn!(
+                "auth",
+                "provider state after secondary API key save could not be reconciled for {provider_id}: {error}"
+            );
+            false
+        }
+    };
+    if applied.status_uncertain {
+        crate::app_warn!(
+            "auth",
+            "secondary API key status could not be confirmed after saving for {provider_id}"
+        );
+    }
+    drop(command_guard);
+    drop(credential_guard);
+    service.refresh(&provider_id, true).await;
+    let usage = service.state();
+    let _ = app.emit("usage-state", &usage);
+    finish_refresh(&app, &usage, &settings, &notifications);
+    crate::app_info!("auth", "secondary API key saved for {provider_id}");
+    Ok(ApiKeyMutationOutcome {
+        state: applied.state,
+        warning: (applied.status_uncertain || !settings_reconciled)
+            .then(|| incomplete_mutation_warning("saved securely")),
+    })
+}
+
+#[tauri::command]
+pub async fn delete_provider_secondary_api_key(
+    app: AppHandle,
+    registry: State<'_, Arc<ProviderRegistry>>,
+    service: State<'_, Arc<ProviderService>>,
+    settings: State<'_, Arc<SettingsService>>,
+    notifications: State<'_, Arc<NotificationEvaluator>>,
+    provider_id: String,
+) -> Result<ApiKeyMutationOutcome, String> {
+    let runtime = registry
+        .runtime(&provider_id)
+        .ok_or_else(|| "Unknown provider.".to_owned())?;
+    let credential_guard = settings.lock_credential_mutation().await;
+    settings.record_provider_credential_mutation();
+    let provider_for_delete = provider_id.clone();
+    let applied = tauri::async_runtime::spawn_blocking(move || {
+        mutate_api_key(
+            runtime.as_ref(),
+            provider_for_delete,
+            ApiKeyKind::Secondary,
+            ApiKeyMutation::Delete,
+        )
+    })
+    .await
+    .map_err(|_| "The API key could not be removed.".to_owned())??;
+    let command_guard = settings.lock_command_mutation().await;
+    if applied.status_uncertain {
+        crate::app_warn!(
+            "auth",
+            "secondary API key status could not be confirmed after removal for {provider_id}"
+        );
+    }
+    let should_refresh = settings
+        .get()
+        .providers
+        .iter()
+        .any(|provider| provider.id == provider_id && provider.enabled);
+    drop(command_guard);
+    drop(credential_guard);
+    if should_refresh {
+        service.refresh(&provider_id, true).await;
+        let usage = service.state();
+        let _ = app.emit("usage-state", &usage);
+        finish_refresh(&app, &usage, &settings, &notifications);
+    }
+    crate::app_info!("auth", "saved secondary API key removed for {provider_id}");
+    Ok(ApiKeyMutationOutcome {
+        state: applied.state,
+        warning: applied
+            .status_uncertain
+            .then(|| incomplete_mutation_warning("removed")),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -303,7 +467,7 @@ mod tests {
         providers::{ProviderError, ProviderRegistry, UsageProvider},
     };
 
-    use super::{mutate_api_key, resolve_provider_link, ApiKeyMutation};
+    use super::{mutate_api_key, resolve_provider_link, ApiKeyKind, ApiKeyMutation};
 
     struct MutatingProvider {
         statuses: Mutex<VecDeque<Result<ApiKeyStatus, ProviderError>>>,
@@ -403,8 +567,13 @@ mod tests {
             )),
         ]);
 
-        let applied =
-            mutate_api_key(&provider, "provider".into(), ApiKeyMutation::Save("secret")).unwrap();
+        let applied = mutate_api_key(
+            &provider,
+            "provider".into(),
+            ApiKeyKind::Primary,
+            ApiKeyMutation::Save("secret"),
+        )
+        .unwrap();
 
         assert_eq!(applied.state.status, ApiKeyStatus::OverrideActive);
         assert!(applied.status_uncertain);
@@ -424,7 +593,13 @@ mod tests {
             )),
         ]);
 
-        let applied = mutate_api_key(&provider, "provider".into(), ApiKeyMutation::Delete).unwrap();
+        let applied = mutate_api_key(
+            &provider,
+            "provider".into(),
+            ApiKeyKind::Primary,
+            ApiKeyMutation::Delete,
+        )
+        .unwrap();
 
         assert_eq!(applied.state.status, ApiKeyStatus::NotSet);
         assert!(applied.status_uncertain);

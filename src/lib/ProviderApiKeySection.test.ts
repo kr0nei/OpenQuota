@@ -122,6 +122,41 @@ describe('ProviderApiKeySection', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus());
   });
 
+  it('uses the secondary API key capability for a management key section', async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === 'get_provider_secondary_api_key_state') {
+        return Promise.resolve({ providerId: 'openrouter', status: 'notSet' });
+      }
+      if (command === 'save_provider_secondary_api_key') {
+        return Promise.resolve({ providerId: 'openrouter', status: 'saved' });
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`));
+    });
+    render(ProviderApiKeySection, {
+      providerId: 'openrouter',
+      providerName: 'OpenRouter',
+      secondary: true,
+      label: 'Management Key',
+      description: 'Needed for history.',
+    });
+    expect(
+      await screen.findByRole('region', { name: 'OpenRouter Management Key' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Needed for history.')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await fireEvent.input(screen.getByLabelText('OpenRouter management key'), {
+      target: { value: 'sk-or-management' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('save_provider_secondary_api_key', {
+        providerId: 'openrouter',
+        apiKey: 'sk-or-management',
+      }),
+    );
+    expect(screen.queryByDisplayValue('sk-or-management')).not.toBeInTheDocument();
+  });
+
   it('identifies config-file keys and lets the user override them securely', async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === 'get_provider_api_key_state') {

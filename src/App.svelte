@@ -39,6 +39,7 @@
   import { emptyProviderCatalog, ProviderCatalogIndex } from './lib/metrics';
   import { springMotion } from './lib/motion';
   import OpenQuotaMark from './lib/OpenQuotaMark.svelte';
+  import OpenRouterHistory from './lib/OpenRouterHistory.svelte';
   import { horizontalPageTransition, shouldSlideBetweenScreens } from './lib/pageTransition';
   import { desktopPlatform, shortcutLabels } from './lib/platform';
   import { withProviderName } from './lib/providerNames';
@@ -473,6 +474,7 @@
   }
   function topBarTitle() {
     if (screen.startsWith('provider:')) return providerDisplayName(screen.slice(9));
+    if (screen === 'openrouter-history') return 'OpenRouter History';
     return screen === 'settings' ? 'Settings' : 'Customize';
   }
   async function openAbout() {
@@ -734,7 +736,11 @@
       }),
     );
     listeners.add(
-      onOpenScreen((target) => navigate(target === 'settings' ? 'settings' : 'customize')),
+      onOpenScreen((target) => {
+        if (target === 'settings') navigate('settings');
+        else if (target === 'openrouter-history') navigate('openrouter-history');
+        else navigate('customize');
+      }),
     );
     listeners.add(
       onMainWindowHidden(() => {
@@ -883,6 +889,8 @@
                 onInstallUpdate={() => updates.install()}
                 onOpenUpdatePage={() => updates.openDownloadPage()}
               />
+            {:else if screen === 'openrouter-history'}
+              <OpenRouterHistory onCustomize={() => navigate('customize')} />
             {:else if screen === 'settings'}
               <SettingsScreen
                 settingsView={settingsState}

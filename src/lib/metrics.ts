@@ -10,12 +10,19 @@ export class ProviderCatalogIndex {
   readonly #providersById: Map<string, ProviderDefinition>;
   readonly #metricsById: Map<string, MetricDefinition>;
   readonly #apiKeyProviderIds: Set<string>;
+  readonly #secondaryApiKeys: Map<
+    string,
+    { providerId: string; label: string; description: string }
+  >;
 
   constructor(catalog: ProviderCatalog) {
     this.providers = catalog.providers;
     this.#providersById = new Map();
     this.#metricsById = new Map();
     this.#apiKeyProviderIds = new Set(catalog.apiKeyProviderIds ?? []);
+    this.#secondaryApiKeys = new Map(
+      (catalog.secondaryApiKeys ?? []).map((definition) => [definition.providerId, definition]),
+    );
 
     for (const provider of catalog.providers) {
       if (this.#providersById.has(provider.id)) {
@@ -51,6 +58,10 @@ export class ProviderCatalogIndex {
 
   supportsApiKeyConfiguration(id: string) {
     return this.#apiKeyProviderIds.has(id);
+  }
+
+  secondaryApiKey(id: string) {
+    return this.#secondaryApiKeys.get(id);
   }
 
   localUsageSourceNote(id: string) {

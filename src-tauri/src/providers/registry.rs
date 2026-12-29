@@ -3,7 +3,9 @@ use std::{
     sync::Arc,
 };
 
-use crate::models::{MetricSection, MetricSource, ProviderCatalog, ProviderDefinition};
+use crate::models::{
+    MetricSection, MetricSource, ProviderCatalog, ProviderDefinition, ProviderSecondaryApiKey,
+};
 
 use super::{CacheIdentity, UsageProvider};
 
@@ -36,6 +38,7 @@ impl ProviderRegistry {
         let mut metric_indices = HashMap::new();
         let mut metric_owners = BTreeMap::<String, String>::new();
         let mut api_key_provider_ids = Vec::new();
+        let mut secondary_api_keys = Vec::new();
 
         for provider in providers {
             let mut definition = provider.definition();
@@ -60,6 +63,19 @@ impl ProviderRegistry {
             if provider.supports_api_key_configuration() {
                 api_key_provider_ids.push(definition.id.clone());
             }
+            if let Some(secondary) = provider.secondary_api_key_definition() {
+                if secondary.label.trim().is_empty() {
+                    return Err(invalid(format!(
+                        "provider `{}` has an empty secondary API key label",
+                        definition.id
+                    )));
+                }
+                secondary_api_keys.push(ProviderSecondaryApiKey {
+                    provider_id: definition.id.clone(),
+                    label: secondary.label,
+                    description: secondary.description,
+                });
+            }
             runtimes.insert(definition.id.clone(), provider);
             definitions.push(definition);
         }
@@ -75,6 +91,7 @@ impl ProviderRegistry {
             catalog: ProviderCatalog {
                 providers: definitions,
                 api_key_provider_ids,
+                secondary_api_keys,
             },
             definition_indices,
             metric_indices,

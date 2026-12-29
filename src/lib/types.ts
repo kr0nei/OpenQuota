@@ -175,9 +175,117 @@ export interface ProviderDefinition {
   metrics: MetricDefinition[];
 }
 
+export interface ProviderSecondaryApiKey {
+  providerId: string;
+  label: string;
+  description: string;
+}
+
 export interface ProviderCatalog {
   providers: ProviderDefinition[];
   apiKeyProviderIds?: string[];
+  secondaryApiKeys?: ProviderSecondaryApiKey[];
+}
+
+export interface OpenRouterActivityRow {
+  date: string;
+  model: string;
+  modelPermaslug: string;
+  endpointId: string;
+  providerName: string;
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  reasoningTokens: number;
+  cachedTokens: number;
+  costUsd: number;
+  byokCostUsd: number;
+}
+
+export interface OpenRouterGeneration {
+  id: string;
+  createdAt: string;
+  model: string;
+  providerName?: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  reasoningTokens: number;
+  cachedTokens: number;
+  costUsd: number;
+  byok: boolean;
+  upstreamInferenceCostUsd?: number | null;
+  webSearchCount: number;
+}
+
+export interface OpenRouterHistory {
+  activity: OpenRouterActivityRow[];
+  generations: OpenRouterGeneration[];
+  warnings: string[];
+  lastSyncedAt?: string | null;
+}
+
+export interface OpenRouterGenerationContent {
+  id: string;
+  prompt?: string | null;
+  completion?: string | null;
+  reasoning?: string | null;
+  error?: string | null;
+  available: boolean;
+  message?: string | null;
+}
+
+export interface OpenRouterPricingOverride {
+  minPromptTokens?: number | null;
+  utcStart?: number | null;
+  utcEnd?: number | null;
+  utcDays?: string[];
+  promptPerMillion?: number | null;
+  completionPerMillion?: number | null;
+  inputCacheReadPerMillion?: number | null;
+  inputCacheWritePerMillion?: number | null;
+  internalReasoningPerMillion?: number | null;
+}
+
+export interface OpenRouterModelPricing {
+  promptPerMillion: number;
+  completionPerMillion: number;
+  inputCacheReadPerMillion?: number | null;
+  inputCacheWritePerMillion?: number | null;
+  internalReasoningPerMillion?: number | null;
+  requestUsd: number;
+  webSearchUsd?: number | null;
+  overrides?: OpenRouterPricingOverride[];
+}
+
+export interface OpenRouterModelOption {
+  id: string;
+  name: string;
+  contextLength?: number | null;
+  pricing: OpenRouterModelPricing;
+}
+
+export interface OpenRouterGenerationCost {
+  generationId: string;
+  costUsd: number;
+}
+
+export interface OpenRouterActivityCost {
+  date: string;
+  model: string;
+  endpointId: string;
+  providerName: string;
+  costUsd: number;
+}
+
+export interface OpenRouterModelEstimate {
+  modelId: string;
+  modelName: string;
+  generationsTotalUsd: number;
+  activityTotalUsd: number;
+  generationCosts: OpenRouterGenerationCost[];
+  activityCosts: OpenRouterActivityCost[];
+  unpricedGenerations: number;
+  unpricedActivityRows: number;
 }
 
 export interface MetricLayout {

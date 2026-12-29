@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { deleteProviderApiKey, getProviderApiKeyState, saveProviderApiKey } from './backend';
+  import {
+    deleteProviderApiKey,
+    deleteProviderSecondaryApiKey,
+    getProviderApiKeyState,
+    getProviderSecondaryApiKeyState,
+    saveProviderApiKey,
+    saveProviderSecondaryApiKey,
+  } from './backend';
   import Icon from './Icon.svelte';
   import ProviderIcon from './ProviderIcon.svelte';
   import type { ApiKeyStatus, ProviderApiKeyState } from './types';
@@ -8,9 +15,19 @@
   interface Props {
     providerId: string;
     providerName: string;
+    secondary?: boolean;
+    label?: string;
+    description?: string;
   }
 
-  let { providerId, providerName }: Props = $props();
+  let { providerId, providerName, secondary = false, label, description }: Props = $props();
+  const keyLabel = $derived(label?.trim() || (secondary ? 'Management Key' : 'API Key'));
+  const keyLabelLower = $derived(secondary ? keyLabel.toLowerCase() : 'API key');
+  const sectionLabel = $derived(
+    secondary ? `${providerName} ${keyLabel}` : `${providerName} API Key`,
+  );
+  const removeId = $derived(secondary ? `${providerId}-secondary` : providerId);
+  const removalTitle = $derived(secondary ? `Remove saved ${keyLabel}?` : 'Remove saved API key?');
   let credentialState = $state<ProviderApiKeyState | null>(null);
   let supported = $state<boolean | null>(null);
   let open = $state(false);
@@ -76,7 +93,9 @@
     error = null;
     notice = null;
     try {
-      const outcome = await saveProviderApiKey(providerId, value);
+      const outcome = secondary
+        ? await saveProviderSecondaryApiKey(providerId, value)
+        : await saveProviderApiKey(providerId, value);
       credentialState = { providerId: outcome.providerId, status: outcome.status };
       availabilityError = null;
       resetEditor();
@@ -96,7 +115,9 @@
     error = null;
     notice = null;
     try {
-      const outcome = await deleteProviderApiKey(providerId);
+      const outcome = secondary
+        ? await deleteProviderSecondaryApiKey(providerId)
+        : await deleteProviderApiKey(providerId);
       credentialState = { providerId: outcome.providerId, status: outcome.status };
       availabilityError = null;
       resetEditor();
@@ -133,7 +154,10 @@
   }
 
   onMount(() => {
-    void getProviderApiKeyState(providerId)
+    const state = secondary
+      ? getProviderSecondaryApiKeyState(providerId)
+      : getProviderApiKeyState(providerId);
+    void state
       .then((next) => {
         supported = next !== null;
         credentialState = next;
@@ -146,8 +170,9 @@
 </script>
 
 {#if supported}
-  <section class="api-key-section" aria-label={`${providerName} API Key`}>
-    <h2>API Key</h2>
+  <section class="api-key-section" aria-label={sectionLabel}>
+    <h2>{keyLabel}</h2>
+    {#if description}<p class="api-key-description">{description}</p>{/if}
     <div class="api-key-card">
       <div class="api-key-summary">
         <ProviderIcon {providerId} size={18} />
@@ -170,8 +195,8 @@
                   bind:value={apiKey}
                   autocomplete="off"
                   spellcheck="false"
-                  placeholder="Paste API key"
-                  aria-label={`${providerName} API key`}
+                  placeholder={secondary ? `Paste ${keyLabelLower}` : 'Paste API key'}
+                  aria-label={`${providerName} ${keyLabelLower}`}
                   disabled={saving}
                 />
                 <button
@@ -202,10 +227,10 @@
                     class="field-icon clear-icon"
                     type="button"
                     disabled={saving || confirmingRemoval}
-                    aria-controls={`remove-api-key-${providerId}`}
+                    aria-controls={`remove-api-key-${removeId}`}
                     aria-expanded={confirmingRemoval}
-                    aria-label="Remove saved API key"
-                    title="Remove saved API key"
+                    aria-label={secondary ? `Remove saved ${keyLabel}` : 'Remove saved API key'}
+                    title={secondary ? `Remove saved ${keyLabel}` : 'Remove saved API key'}
                     onclick={() => void requestRemoval()}
                   >
                     <Icon name="clear-filled" size={16} strokeWidth={1.8} />
@@ -215,20 +240,20 @@
                   class="api-key-source-field"
                   type="text"
                   use:displayValue={sourceLabel}
-                  aria-label={`${providerName} API key source`}
+                  aria-label={`${providerName} ${keyLabelLower} source`}
                   disabled
                 />
               </div>
               {#if confirmingRemoval}
                 <div
-                  id={`remove-api-key-${providerId}`}
+                  id={`remove-api-key-${removeId}`}
                   class="api-key-remove-confirm"
                   role="group"
-                  aria-labelledby={`remove-api-key-title-${providerId}`}
-                  aria-describedby={`remove-api-key-message-${providerId}`}
+                  aria-labelledby={`remove-api-key-title-${removeId}`}
+                  aria-describedby={`remove-api-key-message-${removeId}`}
                 >
-                  <strong id={`remove-api-key-title-${providerId}`}>Remove saved API key?</strong>
-                  <span id={`remove-api-key-message-${providerId}`}
+                  <strong id={`remove-api-key-title-${removeId}`}>{removalTitle}</strong>
+                  <span id={`remove-api-key-message-${removeId}`}
                     >The saved key will be removed from secure storage. This can't be undone.</span
                   >
                   <div class="api-key-remove-actions">
@@ -275,6 +300,13 @@
     color: var(--secondary);
     font-size: 11px;
     font-weight: 600;
+  }
+
+  .api-key-description {
+    margin: -1px 8px 6px;
+    color: var(--tertiary);
+    font-size: 10px;
+    line-height: 14px;
   }
 
   .api-key-card {

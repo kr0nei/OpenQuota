@@ -4,6 +4,10 @@ import type {
   ApiKeyMutationOutcome,
   AppSettings,
   BootstrapState,
+  OpenRouterGenerationContent,
+  OpenRouterHistory,
+  OpenRouterModelEstimate,
+  OpenRouterModelOption,
   ProviderApiKeyState,
   ResetClaimOutcome,
   SettingsViewState,
@@ -51,6 +55,40 @@ export function saveProviderApiKey(providerId: string, apiKey: string) {
 
 export function deleteProviderApiKey(providerId: string) {
   return invoke<ApiKeyMutationOutcome>('delete_provider_api_key', { providerId });
+}
+
+export function getProviderSecondaryApiKeyState(providerId: string) {
+  return invoke<ProviderApiKeyState | null>('get_provider_secondary_api_key_state', { providerId });
+}
+
+export function saveProviderSecondaryApiKey(providerId: string, apiKey: string) {
+  return invoke<ApiKeyMutationOutcome>('save_provider_secondary_api_key', { providerId, apiKey });
+}
+
+export function deleteProviderSecondaryApiKey(providerId: string) {
+  return invoke<ApiKeyMutationOutcome>('delete_provider_secondary_api_key', { providerId });
+}
+
+export function getOpenRouterHistory() {
+  return invoke<OpenRouterHistory>('get_openrouter_history');
+}
+
+export function refreshOpenRouterHistory() {
+  return invoke<OpenRouterHistory>('refresh_openrouter_history');
+}
+
+export function getOpenRouterModels() {
+  return invoke<OpenRouterModelOption[]>('get_openrouter_models');
+}
+
+export function estimateOpenRouterCosts(modelIds: string[]) {
+  return invoke<OpenRouterModelEstimate[]>('estimate_openrouter_costs', { modelIds });
+}
+
+export function getOpenRouterGenerationContent(generationId: string) {
+  return invoke<OpenRouterGenerationContent>('get_openrouter_generation_content', {
+    generationId,
+  });
 }
 
 export function getAppSettings() {

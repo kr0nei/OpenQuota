@@ -47,11 +47,21 @@ use crate::{
     pacing::NotificationEvaluator,
     pricing::PricingStore,
     providers::{
-        antigravity::AntigravityProvider, claude, codex::reset_claim::CodexResetClaimService,
-        codex::CodexProvider, copilot::CopilotProvider, cursor::CursorProvider,
-        detect_local_credentials, devin::DevinProvider, grok::GrokProvider, kimi::KimiProvider,
-        minimax::MiniMaxProvider, opencode::OpenCodeProvider, openrouter::OpenRouterProvider,
-        zai::ZaiProvider, ProviderRegistry, UsageProvider,
+        antigravity::AntigravityProvider,
+        claude,
+        codex::reset_claim::CodexResetClaimService,
+        codex::CodexProvider,
+        copilot::CopilotProvider,
+        cursor::CursorProvider,
+        detect_local_credentials,
+        devin::DevinProvider,
+        grok::GrokProvider,
+        kimi::KimiProvider,
+        minimax::MiniMaxProvider,
+        opencode::OpenCodeProvider,
+        openrouter::{OpenRouterHistoryService, OpenRouterProvider},
+        zai::ZaiProvider,
+        ProviderRegistry, UsageProvider,
     },
     storage::Storage,
     window::{
@@ -63,20 +73,44 @@ use crate::{
 fn install_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let menu = {
+        let history_item = MenuItem::with_id(
+            app,
+            "openrouter-history",
+            "OpenRouter History…",
+            true,
+            None::<&str>,
+        )?;
         let settings_item =
             MenuItem::with_id(app, "settings", "Settings", true, Some("CmdOrCtrl+,"))?;
         let separator = PredefinedMenuItem::separator(app)?;
         let quit = MenuItem::with_id(app, "quit", "Quit OpenQuota", true, Some("CmdOrCtrl+Q"))?;
-        Menu::with_items(app, &[&settings_item, &separator, &quit])?
+        Menu::with_items(app, &[&history_item, &settings_item, &separator, &quit])?
     };
     #[cfg(not(target_os = "macos"))]
     let menu = {
         let open = MenuItem::with_id(app, "open", "Open OpenQuota", true, None::<&str>)?;
         let customize = MenuItem::with_id(app, "customize", "Customize…", true, None::<&str>)?;
+        let history_item = MenuItem::with_id(
+            app,
+            "openrouter-history",
+            "OpenRouter History…",
+            true,
+            None::<&str>,
+        )?;
         let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
         let separator = PredefinedMenuItem::separator(app)?;
         let quit = MenuItem::with_id(app, "quit", "Quit OpenQuota", true, None::<&str>)?;
-        Menu::with_items(app, &[&open, &customize, &settings_item, &separator, &quit])?
+        Menu::with_items(
+            app,
+            &[
+                &open,
+                &customize,
+                &history_item,
+                &settings_item,
+                &separator,
+                &quit,
+            ],
+        )?
     };
 
     let icon = app
@@ -96,6 +130,7 @@ fn install_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         "customize" => open_screen(app, "customize"),
+        "openrouter-history" => open_screen(app, "openrouter-history"),
         "settings" => open_screen(app, "settings"),
         "quit" => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
@@ -361,6 +396,7 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir()?;
             let database_path = app_data_dir.join("openquota.db");
             let storage = Arc::new(Storage::open(&database_path)?);
+            let openrouter_history = Arc::new(OpenRouterHistoryService::new(storage.clone())?);
             provider_environment::initialize(storage.load_provider_environment()?);
             provider_environment::refresh_for_next_launch(storage.clone());
             app.manage(Arc::new(PanelResizeSession::new(storage.clone())));
@@ -406,6 +442,7 @@ pub fn run() {
             app.manage(service.clone());
             app.manage(settings.clone());
             app.manage(notifications.clone());
+            app.manage(openrouter_history);
             app.manage(Arc::new(CodexResetClaimService::new()?));
 
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
@@ -483,10 +520,18 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap::get_bootstrap_state,
+            commands::openrouter::get_openrouter_history,
+            commands::openrouter::refresh_openrouter_history,
+            commands::openrouter::get_openrouter_models,
+            commands::openrouter::estimate_openrouter_costs,
+            commands::openrouter::get_openrouter_generation_content,
             commands::provider::open_provider_link,
             commands::provider::get_provider_api_key_state,
             commands::provider::save_provider_api_key,
             commands::provider::delete_provider_api_key,
+            commands::provider::get_provider_secondary_api_key_state,
+            commands::provider::save_provider_secondary_api_key,
+            commands::provider::delete_provider_secondary_api_key,
             commands::usage::refresh_usage,
             commands::usage::refresh_provider_usage,
             commands::usage::claim_codex_reset_credit,

@@ -23,7 +23,10 @@ pub mod zai;
 pub use detection::{detect_local_credentials, CredentialProbeResults, CredentialProbeStatus};
 pub use registry::ProviderRegistry;
 
-use crate::models::{ApiKeyStatus, ProviderDefinition, ProviderErrorKind, ProviderSnapshot};
+use crate::models::{
+    ApiKeyStatus, ProviderDefinition, ProviderErrorKind, ProviderSnapshot,
+    SecondaryApiKeyDefinition,
+};
 
 pub fn provider_family(provider_id: &str) -> &str {
     provider_id
@@ -182,6 +185,28 @@ pub trait UsageProvider: Send + Sync {
         Err(ProviderError::new(
             ProviderErrorKind::Internal,
             "That provider does not accept an API key.",
+        ))
+    }
+
+    fn secondary_api_key_definition(&self) -> Option<SecondaryApiKeyDefinition> {
+        None
+    }
+
+    fn secondary_api_key_status(&self) -> Option<Result<ApiKeyStatus, ProviderError>> {
+        None
+    }
+
+    fn save_secondary_api_key(&self, _value: &str) -> Result<(), ProviderError> {
+        Err(ProviderError::new(
+            ProviderErrorKind::Internal,
+            "That provider does not accept a secondary API key.",
+        ))
+    }
+
+    fn delete_secondary_api_key(&self) -> Result<(), ProviderError> {
+        Err(ProviderError::new(
+            ProviderErrorKind::Internal,
+            "That provider does not accept a secondary API key.",
         ))
     }
 }

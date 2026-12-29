@@ -190,6 +190,135 @@ pub struct UsageHistory {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct OpenRouterActivityRow {
+    pub date: String,
+    pub model: String,
+    pub model_permaslug: String,
+    pub endpoint_id: String,
+    pub provider_name: String,
+    pub requests: u64,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub cached_tokens: u64,
+    pub cost_usd: f64,
+    pub byok_cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterGeneration {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_name: Option<String>,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub cached_tokens: u64,
+    pub cost_usd: f64,
+    pub byok: bool,
+    pub upstream_inference_cost_usd: Option<f64>,
+    #[serde(default)]
+    pub web_search_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterHistory {
+    pub activity: Vec<OpenRouterActivityRow>,
+    pub generations: Vec<OpenRouterGeneration>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    pub last_synced_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterGenerationContent {
+    pub id: String,
+    pub prompt: Option<String>,
+    pub completion: Option<String>,
+    pub reasoning: Option<String>,
+    pub error: Option<String>,
+    pub available: bool,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterGenerationCost {
+    pub generation_id: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterActivityCost {
+    pub date: String,
+    pub model: String,
+    pub endpoint_id: String,
+    pub provider_name: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterModelEstimate {
+    pub model_id: String,
+    pub model_name: String,
+    pub generations_total_usd: f64,
+    pub activity_total_usd: f64,
+    pub generation_costs: Vec<OpenRouterGenerationCost>,
+    pub activity_costs: Vec<OpenRouterActivityCost>,
+    #[serde(default)]
+    pub unpriced_generations: u64,
+    #[serde(default)]
+    pub unpriced_activity_rows: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterPricingOverride {
+    pub min_prompt_tokens: Option<u64>,
+    pub utc_start: Option<u32>,
+    pub utc_end: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub utc_days: Vec<String>,
+    pub prompt_per_million: Option<f64>,
+    pub completion_per_million: Option<f64>,
+    pub input_cache_read_per_million: Option<f64>,
+    pub input_cache_write_per_million: Option<f64>,
+    pub internal_reasoning_per_million: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterModelPricing {
+    pub prompt_per_million: f64,
+    pub completion_per_million: f64,
+    pub input_cache_read_per_million: Option<f64>,
+    pub input_cache_write_per_million: Option<f64>,
+    pub internal_reasoning_per_million: Option<f64>,
+    pub request_usd: f64,
+    #[serde(default)]
+    pub web_search_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<OpenRouterPricingOverride>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRouterModelOption {
+    pub id: String,
+    pub name: String,
+    pub context_length: Option<u64>,
+    pub pricing: OpenRouterModelPricing,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderSnapshot {
     pub provider_id: String,
     pub plan: Option<String>,
@@ -553,12 +682,29 @@ pub struct ProviderDefinition {
     pub metrics: Vec<MetricDefinition>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SecondaryApiKeyDefinition {
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSecondaryApiKey {
+    pub provider_id: String,
+    pub label: String,
+    pub description: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCatalog {
     pub providers: Vec<ProviderDefinition>,
     #[serde(default)]
     pub api_key_provider_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secondary_api_keys: Vec<ProviderSecondaryApiKey>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

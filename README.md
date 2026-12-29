@@ -63,8 +63,8 @@ from this repository's official release page; on macOS, manual approval may be r
   estimated spend
 - **[OpenCode](docs/providers/opencode.md)** — OpenCode Go session, weekly and monthly spend caps,
   plus local hosted usage history
-- **[OpenRouter](docs/providers/openrouter.md)** — credit balance and daily, weekly and monthly spend
-  (API key)
+- **[OpenRouter](docs/providers/openrouter.md)** — credit balance, spend, Activity history, and
+  prompt-level model pricing comparisons (API key; optional Management key for history)
 - **[Z.ai](docs/providers/zai.md)** — GLM Coding Plan session, weekly, and web-search quotas (API key)
 - **[Kimi](docs/providers/kimi.md)** — Kimi Code session and weekly quotas (API key)
 - **[MiniMax](docs/providers/minimax.md)** — Token Plan session and weekly quotas (API key)

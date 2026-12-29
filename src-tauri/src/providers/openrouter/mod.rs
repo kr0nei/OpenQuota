@@ -1,5 +1,7 @@
 mod client;
+mod history;
 mod mapper;
+mod pricing;
 
 use std::sync::Arc;
 
@@ -10,20 +12,24 @@ use thiserror::Error;
 use crate::{
     models::{
         ApiKeyStatus, MetricDefinition, MetricSection, ProviderDefinition, ProviderErrorKind,
-        ProviderLink, ProviderSnapshot, UsageHistory,
+        ProviderLink, ProviderSnapshot, SecondaryApiKeyDefinition, UsagePeriodSelection,
     },
     providers::api_key::ApiKeyStore,
 };
 
+pub use self::history::{OpenRouterHistoryError, OpenRouterHistoryService};
+
 use self::{
     client::{EndpointResponse, OpenRouterClient},
-    mapper::{data_object, map_credits, map_key},
+    mapper::{activity_usage_history, data_object, map_activity, map_credits, map_key},
 };
 
 use super::{ProviderError, UsageProvider};
 
 const ENVIRONMENT_NAMES: &[&str] = &["OPENROUTER_API_KEY", "OPENROUTER_KEY"];
 const CONFIG_PATHS: &[&str] = &["~/.config/openrouter/key.json"];
+const MANAGEMENT_ENVIRONMENT_NAMES: &[&str] = &["OPENROUTER_MANAGEMENT_KEY"];
+pub(super) const MANAGEMENT_SECRET_ACCOUNT: &str = "openrouter-management";
 
 pub(crate) fn definition() -> ProviderDefinition {
     ProviderDefinition {
@@ -97,6 +103,14 @@ pub(crate) fn definition() -> ProviderDefinition {
                 false,
                 "K",
             ),
+            MetricDefinition::trend("openrouter.trend"),
+            MetricDefinition::usage(
+                "openrouter.last30",
+                "Last 30 Days",
+                UsagePeriodSelection::Last30Days,
+                MetricSection::OnDemand,
+                "30",
+            ),
         ],
     }
 }
@@ -137,6 +151,7 @@ impl From<OpenRouterError> for ProviderError {
 
 pub struct OpenRouterProvider {
     auth: ApiKeyStore,
+    management_auth: ApiKeyStore,
     client: Arc<OpenRouterClient>,
 }
 
@@ -144,29 +159,52 @@ impl OpenRouterProvider {
     pub fn new() -> Result<Self, ProviderError> {
         Ok(Self {
             auth: ApiKeyStore::new_with_sources("openrouter", ENVIRONMENT_NAMES, CONFIG_PATHS),
+            management_auth: ApiKeyStore::new_with_sources(
+                MANAGEMENT_SECRET_ACCOUNT,
+                MANAGEMENT_ENVIRONMENT_NAMES,
+                &[],
+            ),
             client: Arc::new(OpenRouterClient::new().map_err(ProviderError::from)?),
         })
     }
 
     #[cfg(test)]
-    fn with_dependencies(auth: ApiKeyStore, client: OpenRouterClient) -> Self {
+    fn with_dependencies(
+        auth: ApiKeyStore,
+        management_auth: ApiKeyStore,
+        client: OpenRouterClient,
+    ) -> Self {
         Self {
             auth,
+            management_auth,
             client: Arc::new(client),
         }
     }
 
     fn refresh_snapshot(&self, api_key: &str) -> Result<ProviderSnapshot, ProviderError> {
-        let (credits, key) = std::thread::scope(|scope| {
+        let management_key = self.management_auth.load().ok().flatten();
+        let (credits, key, activity) = std::thread::scope(|scope| {
             let credits = scope.spawn(|| self.client.fetch_credits(api_key));
             let key = scope.spawn(|| self.client.fetch_key(api_key));
+            let activity = scope.spawn(|| {
+                management_key
+                    .as_ref()
+                    .map(|management_key| self.client.fetch_activity(management_key.as_str()))
+            });
             (
                 credits
                     .join()
                     .unwrap_or(Err(OpenRouterError::ConnectionFailed)),
                 key.join().unwrap_or(Err(OpenRouterError::ConnectionFailed)),
+                activity.join().ok().flatten(),
             )
         });
+        let activity_usage = activity
+            .and_then(|response| response.ok())
+            .filter(|response| response.status.is_success())
+            .and_then(|response| map_activity(&response.body))
+            .map(|rows| activity_usage_history(&rows, Utc::now()))
+            .unwrap_or_default();
         let credits = classify(credits);
         let key = classify(key);
         let mut quotas = Vec::new();
@@ -192,7 +230,7 @@ impl OpenRouterProvider {
                 value_metrics: values,
                 status_metrics: Vec::new(),
                 notices: Vec::new(),
-                usage: UsageHistory::default(),
+                usage: activity_usage,
                 warnings: Vec::new(),
                 refreshed_at: Utc::now(),
             });
@@ -246,6 +284,35 @@ impl UsageProvider for OpenRouterProvider {
 
     fn delete_api_key(&self) -> Result<(), ProviderError> {
         self.auth
+            .delete()
+            .map_err(|_| ProviderError::from(OpenRouterError::CredentialStorage))
+    }
+
+    fn secondary_api_key_definition(&self) -> Option<SecondaryApiKeyDefinition> {
+        Some(SecondaryApiKeyDefinition {
+            label: "Management Key".into(),
+            description:
+                "Optional key for Activity history, prompt history, and per-model pricing comparisons."
+                    .into(),
+        })
+    }
+
+    fn secondary_api_key_status(&self) -> Option<Result<ApiKeyStatus, ProviderError>> {
+        Some(
+            self.management_auth
+                .status()
+                .map_err(|_| ProviderError::from(OpenRouterError::CredentialStorage)),
+        )
+    }
+
+    fn save_secondary_api_key(&self, value: &str) -> Result<(), ProviderError> {
+        self.management_auth
+            .save(value)
+            .map_err(|_| ProviderError::from(OpenRouterError::CredentialStorage))
+    }
+
+    fn delete_secondary_api_key(&self) -> Result<(), ProviderError> {
+        self.management_auth
             .delete()
             .map_err(|_| ProviderError::from(OpenRouterError::CredentialStorage))
     }
@@ -366,6 +433,15 @@ mod tests {
         )
     }
 
+    fn management_auth() -> ApiKeyStore {
+        ApiKeyStore::with_backends(
+            "openrouter-management",
+            "OPENROUTER_MANAGEMENT_KEY",
+            Arc::new(MemorySecrets::default()),
+            Arc::new(Environment(HashMap::new())),
+        )
+    }
+
     fn provider(
         key: Option<&str>,
         credits_status: u16,
@@ -377,6 +453,7 @@ mod tests {
         let key_url = test_http::serve_once(key_status, &[], key_body);
         OpenRouterProvider::with_dependencies(
             auth(key),
+            management_auth(),
             OpenRouterClient::for_test(&credits, &key_url, Duration::from_secs(1)),
         )
     }
